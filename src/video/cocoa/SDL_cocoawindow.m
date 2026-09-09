@@ -1392,6 +1392,11 @@ NSRect GetWindowedFrameForExitingFullScreen(SDL_Window *window)
     SDL_SendWindowEvent(_data.window, SDL_EVENT_WINDOW_MINIMIZED, 0, 0);
 }
 
+- (void)windowWillDeminiaturize:(NSNotification *)aNotification
+{
+    SDL_SendWindowEvent(_data.window, SDL_EVENT_WINDOW_EXPOSED, 0, 0);
+}
+
 - (void)windowDidDeminiaturize:(NSNotification *)aNotification
 {
     // Always send restored before maximized.
@@ -1400,6 +1405,8 @@ NSRect GetWindowedFrameForExitingFullScreen(SDL_Window *window)
     if (Cocoa_IsWindowZoomed(_data.window)) {
         SDL_SendWindowEvent(_data.window, SDL_EVENT_WINDOW_MAXIMIZED, 0, 0);
     }
+
+    SDL_SendWindowEvent(_data.window, SDL_EVENT_WINDOW_EXPOSED, 0, 0);
 
     if ([self windowOperationIsPending:PENDING_OPERATION_ENTER_FULLSCREEN]) {
         SDL_UpdateFullscreenMode(_data.window, true, true);
