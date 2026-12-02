@@ -407,6 +407,8 @@ static void WIN_UpdateFocus(SDL_Window *window, bool expect_focus, bool force_fo
             }
         }
 
+        
+        SDL_ResetKeyboard();
         SDL_SetKeyboardFocus(SDL_GetKeyboardEventTarget(window));
 
         // In relative mode we are guaranteed to have mouse focus if we have keyboard focus
