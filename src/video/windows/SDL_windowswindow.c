@@ -960,23 +960,26 @@ static SDL_Surface *find_closest_icon(SDL_Surface **images, int w, int h)
 
     for (int i = 1; images[i]; ++i) {
         SDL_Surface *candidate = images[i];
+
         bool candidate_big_enough = (candidate->w >= w && candidate->h >= h);
         bool closest_big_enough = (closest->w >= w && closest->h >= h);
         int candidate_size = candidate->w * candidate->h;
         int closest_size = closest->w * closest->h;
 
-        if (candidate_big_enough && closest_big_enough) {
-            if (candidate_size < closest_size) {
-                closest = candidate;
-            }
+        bool better;
+        if (candidate_big_enough != closest_big_enough) {
+            better = candidate_big_enough;
         } else if (candidate_big_enough) {
+            better = candidate_size < closest_size;
+        } else {
+            better = candidate_size > closest_size;
+        }
+
+        if (better) {
             closest = candidate;
-        } else if (!closest_big_enough) {
-            if (candidate_size > closest_size) {
-                closest = candidate;
-            }
         }
     }
+
     return closest;
 }
 
