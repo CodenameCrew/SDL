@@ -898,54 +898,75 @@ void WIN_SetWindowTitle(SDL_VideoDevice *_this, SDL_Window *window)
 static HICON create_hicon(SDL_Surface *icon)
 {
     HICON hicon = NULL;
-    BYTE *icon_bmp;
-    int icon_len, mask_len, row_len, y;
-    BITMAPINFOHEADER *bmi;
-    Uint8 *dst;
+    HDC hdc;
+    HBITMAP hbm_color = NULL, hbm_mask = NULL;
+    BITMAPINFO *bmi;
+    Uint8 *mask_bits;
+    void *color_bits = NULL;
+    int mask_pitch, mask_len, y;
     bool isstack;
+    ICONINFO ii;
 
-    // Create temporary buffer for ICONIMAGE structure
-    SDL_COMPILE_TIME_ASSERT(WIN_SetWindowIcon_uses_BITMAPINFOHEADER_to_prepare_an_ICONIMAGE, sizeof(BITMAPINFOHEADER) == 40);
-    mask_len = (icon->h * (icon->w + 7) / 8);
-    icon_len = sizeof(BITMAPINFOHEADER) + icon->h * icon->w * sizeof(Uint32) + mask_len;
-    icon_bmp = SDL_small_alloc(BYTE, icon_len, &isstack);
-    if (!icon_bmp) {
+    bmi = SDL_small_alloc(BITMAPINFO, 1, &isstack);
+    if (!bmi) {
+        return NULL;
+    }
+    SDL_zerop(bmi);
+
+    bmi->bmiHeader.biSize = SDL_Swap32LE(sizeof(BITMAPINFOHEADER));
+    bmi->bmiHeader.biWidth = SDL_Swap32LE(icon->w);
+    bmi->bmiHeader.biHeight = SDL_Swap32LE(-icon->h);
+    bmi->bmiHeader.biPlanes = SDL_Swap16LE(1);
+    bmi->bmiHeader.biBitCount = SDL_Swap16LE(32);
+    bmi->bmiHeader.biCompression = SDL_Swap32LE(BI_RGB);
+
+    hdc = GetDC(NULL);
+    hbm_color = CreateDIBSection(hdc, bmi, DIB_RGB_COLORS, &color_bits, NULL, 0);
+    ReleaseDC(NULL, hdc);
+
+    SDL_small_free(bmi, isstack);
+
+    if (!hbm_color || !color_bits) {
+        if (hbm_color) DeleteObject(hbm_color);
+        SDL_SetError("CreateDIBSection() failed, error %08X", (unsigned int)GetLastError());
         return NULL;
     }
 
-    // Write the BITMAPINFO header
-    bmi = (BITMAPINFOHEADER *)icon_bmp;
-    bmi->biSize = SDL_Swap32LE(sizeof(BITMAPINFOHEADER));
-    bmi->biWidth = SDL_Swap32LE(icon->w);
-    bmi->biHeight = SDL_Swap32LE(icon->h * 2);
-    bmi->biPlanes = SDL_Swap16LE(1);
-    bmi->biBitCount = SDL_Swap16LE(32);
-    bmi->biCompression = SDL_Swap32LE(BI_RGB);
-    bmi->biSizeImage = SDL_Swap32LE(icon->h * icon->w * sizeof(Uint32));
-    bmi->biXPelsPerMeter = SDL_Swap32LE(0);
-    bmi->biYPelsPerMeter = SDL_Swap32LE(0);
-    bmi->biClrUsed = SDL_Swap32LE(0);
-    bmi->biClrImportant = SDL_Swap32LE(0);
-
-    // Write the pixels upside down into the bitmap buffer
-    dst = &icon_bmp[sizeof(BITMAPINFOHEADER)];
-    row_len = icon->w * sizeof(Uint32);
-    y = icon->h;
-    while (y--) {
-        Uint8 *src = (Uint8 *)icon->pixels + y * icon->pitch;
-        SDL_memcpy(dst, src, row_len);
-        dst += row_len;
+    for (y = 0; y < icon->h; ++y) {
+        SDL_memcpy((Uint8 *)color_bits + y * icon->w * 4,
+                   (const Uint8 *)icon->pixels + y * icon->pitch,
+                   (size_t)icon->w * 4);
     }
 
-    // Write the mask
-    SDL_memset(icon_bmp + icon_len - mask_len, 0xFF, mask_len);
+    mask_len = ((icon->w + 15) / 16) * icon->h * 2;
+    mask_bits = SDL_small_alloc(Uint8, mask_len, &isstack);
+    if (!mask_bits) {
+        DeleteObject(hbm_color);
+        return NULL;
+    }
 
-    hicon = CreateIconFromResource(icon_bmp, icon_len, TRUE, 0x00030000);
+    SDL_memset(mask_bits, 0x00, mask_len);
+    hbm_mask = CreateBitmap(icon->w, icon->h, 1, 1, mask_bits);
+    SDL_small_free(mask_bits, isstack);
 
-    SDL_small_free(icon_bmp, isstack);
+    if (!hbm_mask) {
+        DeleteObject(hbm_color);
+        SDL_SetError("CreateBitmap() failed, error %08X", (unsigned int)GetLastError());
+        return NULL;
+    }
+
+    SDL_zero(ii);
+    ii.fIcon = TRUE;
+    ii.hbmMask = hbm_mask;
+    ii.hbmColor = hbm_color;
+
+    hicon = CreateIconIndirect(&ii);
+
+    DeleteObject(hbm_mask);
+    DeleteObject(hbm_color);
 
     if (!hicon) {
-        SDL_SetError("SetWindowIcon() failed, error %08X", (unsigned int)GetLastError());
+        SDL_SetError("CreateIconIndirect() failed, error %08X", (unsigned int)GetLastError());
         return NULL;
     }
 
@@ -959,23 +980,26 @@ static SDL_Surface *find_closest_icon(SDL_Surface **images, int w, int h)
 
     for (int i = 1; images[i]; ++i) {
         SDL_Surface *candidate = images[i];
+
         bool candidate_big_enough = (candidate->w >= w && candidate->h >= h);
         bool closest_big_enough = (closest->w >= w && closest->h >= h);
         int candidate_size = candidate->w * candidate->h;
         int closest_size = closest->w * closest->h;
 
-        if (candidate_big_enough && closest_big_enough) {
-            if (candidate_size < closest_size) {
-                closest = candidate;
-            }
+        bool better;
+        if (candidate_big_enough != closest_big_enough) {
+            better = candidate_big_enough;
         } else if (candidate_big_enough) {
+            better = candidate_size < closest_size;
+        } else {
+            better = candidate_size > closest_size;
+        }
+
+        if (better) {
             closest = candidate;
-        } else if (!closest_big_enough) {
-            if (candidate_size > closest_size) {
-                closest = candidate;
-            }
         }
     }
+
     return closest;
 }
 
