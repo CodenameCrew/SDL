@@ -706,7 +706,7 @@ static bool WIN_GL_SetupWindowInternal(SDL_VideoDevice *_this, SDL_Window *windo
 
     if (_this->gl_data->HAS_WGL_ARB_framebuffer_sRGB || _this->gl_data->HAS_WGL_EXT_colorspace) {
         const char *srgbhint = SDL_GetHint(SDL_HINT_OPENGL_FORCE_SRGB_FRAMEBUFFER);
-        int want_srgb = _this->gl_config.framebuffer_srgb_capable;
+        bool want_srgb = _this->gl_config.framebuffer_srgb_capable > 0;
         bool skip = false;
 
         if (srgbhint && *srgbhint) {
